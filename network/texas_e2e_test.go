@@ -9,7 +9,7 @@ import (
 	"github.com/ratel-online/server/network"
 )
 
-func TestTexasMinimumBetThroughClient(t *testing.T) {
+func TestTexasBettingThroughClient(t *testing.T) {
 	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	server := network.NewTcpServer(addr)
 	go func() { _ = server.Serve() }()
@@ -41,6 +41,14 @@ func TestTexasMinimumBetThroughClient(t *testing.T) {
 	waitFor(t, owner, "You are big blind, bet 150 automatically.")
 	waitFor(t, small, "You are small blind, bet 75 automatically.")
 	waitFor(t, small, "To call: 75. Minimum amount for raise: 225.")
+	for _, message := range []string{"hello", "这手牌有意思", "fold 是什么意思"} {
+		small.send(message)
+		waitFor(t, owner, "say: "+message)
+		waitFor(t, small, "What do you want to do?")
+	}
+	small.send("another message")
+	waitFor(t, small, "Chat throttled")
+	waitFor(t, small, "What do you want to do?")
 	small.send("raise 224")
 	waitFor(t, small, "Minimum amount for raise is 225")
 	waitFor(t, small, "What do you want to do?")

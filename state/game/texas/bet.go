@@ -23,7 +23,7 @@ func bet(player *database.Player, game *database.Texas) error {
 
 	database.Broadcast(player.RoomID, fmt.Sprintf("%s's turn to bet\n", player.Name), player.ID)
 
-	// 绝对截止时间 + 连续非法输入熔断，避免靠刷屏卡住下注环节
+	// 使用固定截止时间，发聊天消息不会重置下注计时。
 	timer := database.NewTurnTimer(consts.BetTimeout)
 	loopCount := 0
 	for {
@@ -57,8 +57,12 @@ func bet(player *database.Player, game *database.Texas) error {
 		if !ok {
 			ans = "fold" // 超时/断线默认弃牌
 		}
-		instructions := strings.Split(ans, " ")
-		switch instructions[0] {
+		command := strings.TrimSpace(ans)
+		instructions := strings.Fields(command)
+		if len(instructions) == 2 && instructions[0] == "raise" {
+			command = "raise"
+		}
+		switch command {
 		case "call":
 			if minCall == 0 {
 				_ = player.WriteString("You don't need to call, wound you like to check?\n")
@@ -71,7 +75,7 @@ func bet(player *database.Player, game *database.Texas) error {
 			game.Bet(texasPlayer, minCall)
 			database.Broadcast(player.RoomID, fmt.Sprintf("%s call, bet %d\n", player.Name, minCall))
 		case "raise":
-			if len(instructions) <= 1 || instructions[1] == "" {
+			if len(instructions) != 2 {
 				_ = player.WriteString("Please input the amount you want to raise\n")
 				continue
 			}
@@ -109,17 +113,7 @@ func bet(player *database.Player, game *database.Texas) error {
 			game.Bet(texasPlayer, betAmount)
 			database.Broadcast(player.RoomID, fmt.Sprintf("%s all in, bet %d\n", player.Name, betAmount))
 		default:
-			if timer.Invalid() {
-				log.Infof("[bet] player %d invalid input reached limit, force fold\n", player.ID)
-				texasPlayer.Folded = true
-				game.Folded++
-				database.Broadcast(player.RoomID, fmt.Sprintf("%s fold (invalid input limit)\n", player.Name))
-				if game.Folded == len(game.Players)-1 {
-					return settlementRound(game)
-				}
-				break
-			}
-			database.BroadcastChat(player, fmt.Sprintf("%s [%s] say: ", player.Name, player.Role), ans)
+			database.BroadcastChat(player, fmt.Sprintf("%s [%s] say: ", player.Name, player.RoomRole()), ans)
 			continue
 		}
 		break
