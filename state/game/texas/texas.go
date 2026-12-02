@@ -16,26 +16,23 @@ var (
 type Texas struct{}
 
 func (g *Texas) Next(player *database.Player) (consts.StateID, error) {
-	room := database.GetRoom(player.RoomID)
+	room := database.GetRoom(player.RoomIDOf())
 	if room == nil {
 		return 0, player.WriteError(consts.ErrorsExist)
 	}
-	game := room.Game.(*database.Texas)
+	room.Lock()
+	game, isTexas := room.Game.(*database.Texas)
+	running := room.State == consts.RoomStateRunning
+	room.Unlock()
+	if !running || !isTexas {
+		return consts.StateWaiting, nil
+	}
+	texasPlayer := game.Player(player.ID)
+	if texasPlayer == nil {
+		return consts.StateWaiting, nil
+	}
 
-	loopCount := 0
 	for {
-		loopCount++
-		if loopCount%100 == 0 {
-			log.Infof("[Texas.Next] Player %d (Room %d) loop count: %d, room.State: %d\n", player.ID, player.RoomID, loopCount, room.State)
-		}
-		if room.State == consts.RoomStateWaiting {
-			log.Infof("[Texas.Next] Player %d exiting, room state changed to waiting, loop count: %d\n", player.ID, loopCount)
-			return consts.StateWaiting, nil
-		}
-		texasPlayer := game.Player(player.ID)
-		if texasPlayer == nil {
-			return 0, player.WriteError(consts.ErrorsExist)
-		}
 		select {
 		case state, ok := <-texasPlayer.State:
 			if !ok {

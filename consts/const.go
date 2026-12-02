@@ -61,6 +61,9 @@ const (
 	GameTypeUno        = 8
 	GameTypeUndercover = 9
 
+	TexasDefaultPlayers = 6
+	TexasMaxPlayers     = 10
+
 	RobTimeout         = 20 * time.Second
 	PlayTimeout        = 40 * time.Second
 	PlayMahjongTimeout = 30 * time.Second
@@ -150,17 +153,8 @@ var (
 		GameTypeLiar:       "liar's bar",
 		GameTypeUndercover: "谁是卧底",
 	}
-	GameTypesIds = []int{
-		GameTypeClassic,
-		GameTypeLaiZi,
-		GameTypeSkill,
-		GameTypeRunFast,
-		GameTypeTexas,
-		GameTypeMahjong,
-		GameTypeLiar,
-		GameTypeUndercover,
-	}
-	RoomStates = map[int]string{
+	GameTypesIds = []int{GameTypeTexas}
+	RoomStates   = map[int]string{
 		RoomStateWaiting: "Waiting",
 		RoomStateRunning: "Running",
 	}

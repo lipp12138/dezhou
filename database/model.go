@@ -123,7 +123,7 @@ func (p *Player) snapshot() playerSnapshot {
 		Name:     p.Name,
 		Mode:     p.Mode,
 		Type:     p.Type,
-		Amount:   p.Amount,
+		Amount:   uint(p.Points()),
 		RoomID:   p.RoomID,
 		Role:     p.Role,
 		baseName: p.baseName,
@@ -349,6 +349,12 @@ func (p *Player) SetRole(role Role) {
 	p.mu.Lock()
 	p.Role = role
 	p.mu.Unlock()
+}
+
+func (p *Player) RoomRole() Role {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.Role
 }
 
 // CanBotContinue 判断断线玩家是否应该留在牌局里由托管接手：

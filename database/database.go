@@ -53,6 +53,12 @@ var roomPropsSetter = map[string]func(r *Room, v string){
 			r.MaxPlayers = n
 			return
 		}
+		if r.Type == consts.GameTypeTexas {
+			if r.MaxPlayers > 1 && n >= max(2, r.Players) && n <= consts.TexasMaxPlayers {
+				r.MaxPlayers = n
+			}
+			return
+		}
 		if n < 2 || n > 50 {
 			n = consts.MaxPlayers
 		}
@@ -113,14 +119,15 @@ func Connected(conn *network.Conn, info *modelx.AuthInfo) (*Player, *ConnState, 
 // 等待房间是无状态的输入循环，可以原地恢复；牌局进行中且座位还在，
 // 直接回到牌桌；已经不在房间里的，回大厅。
 func ResumeState(p *Player) consts.StateID {
-	room := getRoom(p.RoomID)
-	if room == nil || p.Role == RoleSpectator || !IsValidPlayer(room.ID, p.ID) {
+	room := getRoom(p.RoomIDOf())
+	if room == nil || !IsValidPlayer(room.ID, p.ID) {
 		return consts.StateWelcome
 	}
-	if room.State == consts.RoomStateWaiting {
+	info := room.Info()
+	if p.RoomRole() == RoleSpectator || info.State == consts.RoomStateWaiting {
 		return consts.StateWaiting
 	}
-	return consts.GameState(room.Type)
+	return consts.GameState(info.Type)
 }
 
 func CreateRoom(creator int64, t int) *Room {
@@ -149,7 +156,7 @@ func CreateRoom(creator int64, t int) *Room {
 		room.EnableLandlord = false
 		room.EnableDontShuffle = true
 	case consts.GameTypeTexas:
-		room.MaxPlayers = 10
+		room.MaxPlayers = consts.TexasDefaultPlayers
 	case consts.GameTypeMahjong:
 		// 大众麻将支持 3 人或 4 人，默认 4 人
 		room.MaxPlayers = 4
@@ -321,7 +328,8 @@ func JoinRoom(roomId, playerId int64) error {
 	room.ActiveTime = time.Now()
 
 	//房间人数及状态检查
-	if room.Players >= room.MaxPlayers || room.State == consts.RoomStateRunning {
+	if room.Players >= room.MaxPlayers || room.State == consts.RoomStateRunning ||
+		(room.Type == consts.GameTypeTexas && player.Points() == 0) {
 		getRoomSpectators(roomId).Add(playerId)
 		player.SetRoom(roomId, RoleSpectator)
 	} else {
@@ -357,7 +365,7 @@ func Backfill(roomId int64) *Player {
 }
 
 func backfill(room *Room) *Player {
-	if room.Players >= room.MaxPlayers {
+	if room.Players >= room.MaxPlayers || room.State == consts.RoomStateRunning {
 		return nil
 	}
 	spectatorsIds := getRoomSpectators(room.ID)
@@ -370,10 +378,16 @@ func backfill(room *Room) *Player {
 	}, 0)
 
 	for id, index := range spectatorsIds.Copy() {
+		if player := getPlayer(id); player == nil || (room.Type == consts.GameTypeTexas && player.Points() == 0) {
+			continue
+		}
 		spectators = append(spectators, struct {
 			id    int64
 			index int
 		}{id: id, index: index})
+	}
+	if len(spectators) == 0 {
+		return nil
 	}
 	sort.Slice(spectators, func(i, j int) bool {
 		return spectators[i].index < spectators[j].index
@@ -428,13 +442,7 @@ func leaveRoom(room *Room, player *Player) {
 		player.SetRoom(0, "")
 		playersIds.Del(player.ID)
 		if playersIds.Len() > 0 && room.Creator == player.ID {
-			for _, k := range playersIds.IDs() {
-				room.Creator = k
-				if p := getPlayer(k); p != nil {
-					p.SetRole(RoleOwner)
-				}
-				break
-			}
+			assignRoomOwner(room, playersIds)
 		}
 	}
 	spectatorsIds := getRoomSpectators(room.ID)
@@ -446,6 +454,17 @@ func leaveRoom(room *Room, player *Player) {
 	SyncReady(room)
 	if playersIds.Len() == 0 && spectatorsIds.Len() == 0 {
 		deleteRoom(room)
+	}
+}
+
+// assignRoomOwner runs under the room lock after the previous owner leaves the table.
+func assignRoomOwner(room *Room, seats *memberSet) {
+	room.Creator = 0
+	if ids := seats.IDs(); len(ids) > 0 {
+		room.Creator = ids[0]
+		if player := getPlayer(room.Creator); player != nil {
+			player.SetRole(RoleOwner)
+		}
 	}
 }
 
@@ -638,7 +657,8 @@ func SyncReady(room *Room) {
 	if room == nil {
 		return
 	}
-	if room.State == consts.RoomStateWaiting && room.Players > 0 && room.Players >= room.MaxPlayers {
+	if room.State == consts.RoomStateWaiting && room.Players > 0 && room.Players >= room.MaxPlayers &&
+		(room.Type != consts.GameTypeTexas || room.Game == nil) {
 		if room.ReadyUntil.IsZero() {
 			room.ReadyUntil = time.Now().Add(consts.ReadyTimeout)
 		}

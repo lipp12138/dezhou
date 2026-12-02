@@ -48,14 +48,15 @@ func bet(player *database.Player, game *database.Texas) error {
 			}
 			buf.WriteString(fmt.Sprintf("%s amount %d, total bets %d, status: %s\n", name, p.Amount(), p.Bets, status))
 		}
+		minCall := game.AmountToCall(texasPlayer)
+		minRaise := minCall + minimumBet
+		fmt.Fprintf(&buf, "To call: %d. Minimum amount for raise: %d.\n", minCall, minRaise)
 		buf.WriteString("What do you want to do? (call/raise/fold/check/allin)\n")
 		_ = player.WriteString(buf.String())
 		ans, ok := timer.Ask(player)
 		if !ok {
 			ans = "fold" // 超时/断线默认弃牌
 		}
-		minCall := game.MaxBetAmount - texasPlayer.Bets
-
 		instructions := strings.Split(ans, " ")
 		switch instructions[0] {
 		case "call":
@@ -79,8 +80,8 @@ func bet(player *database.Player, game *database.Texas) error {
 				_ = player.WriteString("Invalid amount\n")
 				continue
 			}
-			if betAmount < minCall {
-				_ = player.WriteString(fmt.Sprintf("The amount you want to raise is less than the minimum call amount %d\n", minCall))
+			if betAmount < minRaise {
+				_ = player.WriteString(fmt.Sprintf("Minimum amount for raise is %d\n", minRaise))
 				continue
 			}
 			if texasPlayer.Amount() < betAmount {
@@ -97,7 +98,7 @@ func bet(player *database.Player, game *database.Texas) error {
 				return settlementRound(game)
 			}
 		case "check":
-			if texasPlayer.Bets < game.MaxBetAmount {
+			if minCall > 0 {
 				_ = player.WriteString("You can't check, because someone else bet higher than you\n")
 				continue
 			}

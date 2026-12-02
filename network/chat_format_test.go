@@ -21,11 +21,19 @@ func TestChatLineFormat(t *testing.T) {
 
 	owner := dial(t, addr, "owner")
 	other := dial(t, addr, "other")
+	defer owner.conn.Close()
+	defer other.conn.Close()
 
 	waitFor(t, owner, "1.Join")
 	owner.send("2")
+	menu := waitFor(t, owner, "Please select game type")
+	if want := "Please select game type\n5.德州扑克\n"; menu != want {
+		t.Fatalf("游戏菜单应只提供德州扑克，实际为 %q", menu)
+	}
+	owner.send("6")
+	waitFor(t, owner, "Game type invalid")
 	waitFor(t, owner, "Please select game type")
-	owner.send("1") // 斗地主，等待房间即可聊天
+	owner.send("5")
 	created := waitFor(t, owner, "Create room successful")
 	roomID := "1"
 	if idx := strings.LastIndex(created, "id : "); idx >= 0 {

@@ -3,9 +3,9 @@ package texas
 import (
 	"bytes"
 	"fmt"
-	"github.com/ratel-online/core/model"
+	"slices"
+
 	"github.com/ratel-online/core/util/poker"
-	"github.com/ratel-online/server/bot"
 	"github.com/ratel-online/server/consts"
 	"github.com/ratel-online/server/database"
 )
@@ -29,22 +29,16 @@ func nextRound(game *database.Texas) error {
 
 func preFlopRound(game *database.Texas) error {
 	game.Round = "per-flop"
-	for id := range database.RoomPlayers(game.Room.ID) {
-		player := database.GetPlayer(id)
-		if player.Amount < 100 {
-			player.Amount += 2000
-			database.Broadcast(game.Room.ID, fmt.Sprintf("%s is too poor, system give him 2000\n", player.Name))
-			bot.SendGroupMessage(bot.GroupID, fmt.Sprintf("%s is too poor, system give him 2000", player.Name))
-		}
+	game.Bet(game.BBPlayer(), minimumBet)
+	game.Bet(game.SBPlayer(), smallBlind)
+	if len(game.Players)-game.AllIn >= 2 {
+		game.MaxBetAmount = minimumBet
 	}
+	// The blinds set the opening price. The big blind still gets a turn to act.
+	game.MaxBetPlayer = nil
 
-	game.Pot += 30
-	game.BBPlayer().Bet(20)
-	game.SBPlayer().Bet(10)
-
-	for id := range database.RoomPlayers(game.Room.ID) {
-		player := database.GetPlayer(id)
-		texasPlayer := game.Player(id)
+	for _, texasPlayer := range game.Players {
+		player := database.GetPlayer(texasPlayer.ID)
 
 		buf := bytes.Buffer{}
 		buf.WriteString(fmt.Sprintf("Game starting!\n"))
@@ -52,14 +46,14 @@ func preFlopRound(game *database.Texas) error {
 			buf.WriteString(fmt.Sprintf("Your hand: %s\n", texasPlayer.Hand.TexasString()))
 		}
 		if game.BBPlayer().ID == player.ID {
-			buf.WriteString("You are big blind, bet 20 automatically.\n")
+			fmt.Fprintf(&buf, "You are big blind, bet %d automatically.\n", game.BBPlayer().Bets)
 		} else {
-			buf.WriteString(fmt.Sprintf("Big blind: %s, Bet 20\n", game.Players[game.BB].Name))
+			fmt.Fprintf(&buf, "Big blind: %s, Bet %d\n", game.BBPlayer().Name, game.BBPlayer().Bets)
 		}
 		if game.SBPlayer().ID == player.ID {
-			buf.WriteString("You are small blind, bet 10 automatically.\n")
+			fmt.Fprintf(&buf, "You are small blind, bet %d automatically.\n", game.SBPlayer().Bets)
 		} else {
-			buf.WriteString(fmt.Sprintf("Small blind: %s, Bet 10\n", game.Players[game.SB].Name))
+			fmt.Fprintf(&buf, "Small blind: %s, Bet %d\n", game.SBPlayer().Name, game.SBPlayer().Bets)
 			buf.WriteString(fmt.Sprintf("Pre-flop round, please wait for small blind %s to bet\n", game.Players[game.SB].Name))
 		}
 		_ = player.WriteString(buf.String())
@@ -119,8 +113,7 @@ func settlementRound(game *database.Texas) error {
 		}
 	} else {
 		buf.WriteString("Players' hands:\n")
-		var maxFaces *model.TexasFaces
-		var maxPlayers []int64
+		scores := make(map[*database.TexasPlayer]int64)
 		for _, player := range game.Players {
 			if player.Folded {
 				continue
@@ -130,44 +123,87 @@ func settlementRound(game *database.Texas) error {
 				return err
 			}
 			buf.WriteString(fmt.Sprintf("%s: %s, type: %s, score: %d\n", player.Name, player.Hand.TexasString(), faces.Type, faces.Score))
-			if maxFaces == nil ||
-				maxFaces.Type < faces.Type ||
-				(maxFaces.Type == faces.Type && maxFaces.Score < faces.Score) {
-				maxFaces = faces
-				maxPlayers = []int64{player.ID}
-				continue
-			}
-			if maxFaces.Type == faces.Type && maxFaces.Score == faces.Score {
-				maxPlayers = append(maxPlayers, player.ID)
-			}
+			scores[player] = faces.Score
 		}
-		winners := make([]*database.TexasPlayer, 0)
-		for _, id := range maxPlayers {
-			winners = append(winners, game.Player(id))
-		}
-		if len(winners) == 1 {
-			buf.WriteString(fmt.Sprintf("Winner: %s, got all pot: %d\n", winners[0].Name, game.Pot))
-		} else {
-			buf.WriteString("Winners: ")
-			for i, winner := range winners {
-				if i != 0 {
-					buf.WriteString(", ")
-				}
-				buf.WriteString(winner.Name)
+		payouts := showdownPayouts(game.Players, scores)
+		for _, player := range game.Players {
+			if payout := payouts[player]; payout > 0 {
+				player.Add(payout)
+				fmt.Fprintf(&buf, "%s received %d points.\n", player.Name, payout)
 			}
-			buf.WriteString(fmt.Sprintf(", half all pot: %d\n", game.Pot))
-		}
-		for _, winner := range winners {
-			winner.Add(game.Pot / uint(len(winners)))
 		}
 	}
-	buf.WriteString(fmt.Sprintf("Please room owner %s to start a new game\n", database.GetPlayer(game.Room.Creator).Name))
-	database.Broadcast(game.Room.ID, buf.String())
 
 	room := game.Room
+	eliminated := game.EliminateBustedPlayers()
+	info := room.Info()
+	for _, name := range eliminated {
+		fmt.Fprintf(&buf, "%s has no points left and moved to the spectator seats.\n", name)
+	}
+	if len(eliminated) > 0 {
+		fmt.Fprintf(&buf, "Table seats: %d. Players remaining: %d.\n", info.MaxPlayers, info.Players)
+	}
+	if owner := database.GetPlayer(info.Creator); owner != nil {
+		if info.Players == 1 {
+			fmt.Fprintf(&buf, "Champion: %s\n", owner.Name)
+		} else {
+			fmt.Fprintf(&buf, "Please room owner %s to start a new game\n", owner.Name)
+		}
+	}
+	// Return every participant to the room, including players who just moved to spectate.
+	database.Broadcast(room.ID, buf.String())
+	room.Lock()
 	room.State = consts.RoomStateWaiting
+	room.Unlock()
 	for _, player := range game.Players {
 		player.State <- stateWaiting
 	}
 	return nil
+}
+
+// Each distinct stake forms a pot that only players who matched it can win.
+func showdownPayouts(players []*database.TexasPlayer, scores map[*database.TexasPlayer]int64) map[*database.TexasPlayer]uint {
+	levels := make([]uint, 0, len(players))
+	for _, player := range players {
+		if player.Bets > 0 {
+			levels = append(levels, player.Bets)
+		}
+	}
+	slices.Sort(levels)
+	payouts := make(map[*database.TexasPlayer]uint)
+	var previous uint
+	for _, level := range slices.Compact(levels) {
+		var topScore int64
+		var contributors, winners []*database.TexasPlayer
+		for _, player := range players {
+			if player.Bets < level {
+				continue
+			}
+			contributors = append(contributors, player)
+			score, eligible := scores[player]
+			if !eligible {
+				continue
+			}
+			if len(winners) == 0 || score > topScore {
+				winners = winners[:0]
+				topScore = score
+			}
+			if score == topScore {
+				winners = append(winners, player)
+			}
+		}
+		if len(winners) == 0 {
+			winners = contributors
+		}
+		pot := (level - previous) * uint(len(contributors))
+		previous = level
+		share, remainder := pot/uint(len(winners)), pot%uint(len(winners))
+		for index, winner := range winners {
+			payouts[winner] += share
+			if uint(index) < remainder {
+				payouts[winner]++
+			}
+		}
+	}
+	return payouts
 }

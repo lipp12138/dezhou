@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/ratel-online/server/consts"
 	"github.com/ratel-online/server/database"
@@ -15,6 +16,9 @@ func (*create) Next(player *database.Player) (consts.StateID, error) {
 	gameType, err := askForGameType(player)
 	if err != nil {
 		return 0, err
+	}
+	if player.Points() == 0 {
+		return consts.StateHome, player.WriteString("You have no points and can only spectate.\n")
 	}
 	// 创建房间
 	room := database.CreateRoom(player.ID, gameType)
@@ -52,8 +56,7 @@ func askForGameType(player *database.Player) (gameType int, err error) {
 		_ = player.WriteError(consts.ErrorsGameTypeInvalid)
 		return 0, consts.ErrorsGameTypeInvalid
 	}
-	// check game type.
-	if _, ok := consts.GameTypes[gameType]; !ok {
+	if !slices.Contains(consts.GameTypesIds, gameType) {
 		_ = player.WriteError(consts.ErrorsGameTypeInvalid)
 		return 0, consts.ErrorsGameTypeInvalid
 	}

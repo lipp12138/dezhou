@@ -61,10 +61,40 @@ func (g *Texas) BBPlayer() *TexasPlayer {
 	return g.Players[g.BB]
 }
 
+// EliminateBustedPlayers moves zero-point players to the spectator list after payouts.
+func (g *Texas) EliminateBustedPlayers() []string {
+	room := g.Room
+	room.Lock()
+	defer room.Unlock()
+	seats := getRoomPlayers(room.ID)
+	spectators := getRoomSpectators(room.ID)
+	if seats == nil || spectators == nil {
+		return nil
+	}
+	var eliminated []string
+	for _, participant := range g.Players {
+		player := getPlayer(participant.ID)
+		if player == nil || !seats.Has(player.ID) || player.Points() != 0 {
+			continue
+		}
+		seats.Del(player.ID)
+		spectators.Add(player.ID)
+		player.SetRole(RoleSpectator)
+		eliminated = append(eliminated, player.Name)
+	}
+	room.Players -= len(eliminated)
+	if len(eliminated) > 0 {
+		room.MaxPlayers = room.Players
+	}
+	if !seats.Has(room.Creator) {
+		assignRoomOwner(room, seats)
+	}
+	return eliminated
+}
+
 func (g *Texas) Bet(player *TexasPlayer, amount uint) {
 	if amount > 0 {
-		player.Bet(amount)
-		g.Pot += amount
+		g.Pot += player.Bet(amount)
 		if player.Amount() == 0 {
 			player.AllIn = true
 			g.AllIn++
@@ -87,19 +117,32 @@ func (g *Texas) RoundEnd(currentPlayerId int64) bool {
 	}
 	// all players except one folded or allin
 	if g.AllIn+g.Folded == len(g.Players)-1 {
-		isEnd := true
+		var activeBet, highestBet uint
 		for _, p := range g.Players {
 			if p.Folded {
 				continue
 			}
-			if p.Bets != g.MaxBetAmount {
-				isEnd = false
-				break
+			highestBet = max(highestBet, p.Bets)
+			if !p.AllIn {
+				activeBet = p.Bets
 			}
 		}
-		return isEnd
+		return activeBet == highestBet
 	}
 	return false
+}
+
+func (g *Texas) AmountToCall(player *TexasPlayer) uint {
+	target := g.MaxBetAmount
+	if g.AllIn+g.Folded == len(g.Players)-1 {
+		target = player.Bets
+		for _, opponent := range g.Players {
+			if !opponent.Folded {
+				target = max(target, opponent.Bets)
+			}
+		}
+	}
+	return target - player.Bets
 }
 
 type TexasPlayer struct {
@@ -112,23 +155,16 @@ type TexasPlayer struct {
 	AllIn  bool         `json:"allIn"`
 }
 
-func (p *TexasPlayer) Reset() {
-	p.Bets = 0
-	p.Folded = false
-	p.AllIn = false
-	p.Hand = nil
-	p.State = make(chan int, 1)
-}
-
 func (p *TexasPlayer) Amount() uint {
-	return GetPlayer(p.ID).Amount
+	return uint(GetPlayer(p.ID).Points())
 }
 
-func (p *TexasPlayer) Bet(amount uint) {
-	p.Bets += amount
-	GetPlayer(p.ID).Amount -= amount
+func (p *TexasPlayer) Bet(amount uint) uint {
+	paid := uint(-GetPlayer(p.ID).AddPoints(-int(amount)))
+	p.Bets += paid
+	return paid
 }
 
 func (p *TexasPlayer) Add(amount uint) {
-	GetPlayer(p.ID).Amount += amount
+	GetPlayer(p.ID).AddPoints(int(amount))
 }

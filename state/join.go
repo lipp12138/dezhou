@@ -58,7 +58,9 @@ func (s *join) Next(player *database.Player) (consts.StateID, error) {
 		return 0, player.WriteError(err)
 	}
 	info := room.Info()
-	if info.State != consts.RoomStateRunning {
+	if info.Type == consts.GameTypeTexas && player.RoomRole() == database.RoleSpectator {
+		_ = player.WriteString("You joined as a spectator.\n")
+	} else if info.State != consts.RoomStateRunning {
 		database.Broadcast(roomId, fmt.Sprintf("%s [%s] joined room! room current has %d players\n", player.Name, player.Role, info.Players))
 	} else {
 		_ = player.WriteString("You have joined a running game, please wait for the game to finish.\n")

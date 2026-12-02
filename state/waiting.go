@@ -101,7 +101,8 @@ func (s *waiting) waitingForStart(player *database.Player, room *database.Room) 
 		}
 
 		// 挂机检测：等待房间里太久没有输入，自动离房，别占着座位
-		if roomInfo.State == consts.RoomStateWaiting && player.IdleFor() > consts.WaitingIdleTimeout {
+		championTable := roomInfo.Type == consts.GameTypeTexas && roomInfo.MaxPlayers == 1
+		if roomInfo.State == consts.RoomStateWaiting && !championTable && player.IdleFor() > consts.WaitingIdleTimeout {
 			database.Broadcast(room.ID, fmt.Sprintf("%s was idle for %d minutes and left the room.\n",
 				player.Name, int(consts.WaitingIdleTimeout.Minutes())))
 			database.LeaveRoom(room.ID, player.ID)
@@ -110,7 +111,7 @@ func (s *waiting) waitingForStart(player *database.Player, room *database.Room) 
 		}
 
 		// 满员 ready 倒计时：全员 ready 直接开局，超时未 ready 的直接踢
-		if info := database.ReadyStatus(room, player.ID); info.Required {
+		if info := database.ReadyStatus(room, player.ID); info.Required && player.RoomRole().Seated() {
 			if info.AllReady {
 				if err := startGame(player, room); err != nil {
 					_ = player.WriteError(err)
@@ -136,7 +137,7 @@ func (s *waiting) waitingForStart(player *database.Player, room *database.Room) 
 			return false, consts.ErrorsPlayerNotInRoom
 		}
 
-		if room.Info().State == consts.RoomStateRunning && player.Role == database.RolePlayer {
+		if room.Info().State == consts.RoomStateRunning && player.RoomRole().Seated() {
 			access = true
 			break
 		}
@@ -153,6 +154,10 @@ func (s *waiting) waitingForStart(player *database.Player, room *database.Room) 
 			continue
 		}
 		if segments[0] == "ready" || segments[0] == "r" {
+			if !player.RoomRole().Seated() {
+				_ = player.WriteString("Spectators cannot ready.\n")
+				continue
+			}
 			if info := database.ReadyStatus(room, player.ID); !info.Required {
 				_ = player.WriteString("Room is not full yet, no need to ready.\n")
 				continue
@@ -331,9 +336,9 @@ func viewRoomPlayers(room *database.Room, currPlayer *database.Player) {
 			}
 		}
 		if info.EnableShowIP {
-			buf.WriteString(fmt.Sprintf("%s [%s], score: %d, id: %d, ip: %s%s\n", player.Name, player.Role, player.Amount, player.ID, maskIP(player.IP), readyFlag))
+			buf.WriteString(fmt.Sprintf("%s [%s], score: %d, id: %d, ip: %s%s\n", player.Name, player.RoomRole(), player.Points(), player.ID, maskIP(player.IP), readyFlag))
 		} else {
-			buf.WriteString(fmt.Sprintf("%s [%s], score: %d, id: %d%s\n", player.Name, player.Role, player.Amount, player.ID, readyFlag))
+			buf.WriteString(fmt.Sprintf("%s [%s], score: %d, id: %d%s\n", player.Name, player.RoomRole(), player.Points(), player.ID, readyFlag))
 		}
 	}
 
@@ -341,9 +346,9 @@ func viewRoomPlayers(room *database.Room, currPlayer *database.Player) {
 	for spectatorId := range database.RoomSpectators(info.ID) {
 		spectator := database.GetPlayer(spectatorId)
 		if info.EnableShowIP {
-			buf.WriteString(fmt.Sprintf("%s [spectator], score: %d, id: %d, ip: %s\n", spectator.Name, spectator.Amount, spectator.ID, maskIP(spectator.IP)))
+			buf.WriteString(fmt.Sprintf("%s [spectator], score: %d, id: %d, ip: %s\n", spectator.Name, spectator.Points(), spectator.ID, maskIP(spectator.IP)))
 		} else {
-			buf.WriteString(fmt.Sprintf("%s [spectator], score: %d, id: %d\n", spectator.Name, spectator.Amount, spectator.ID))
+			buf.WriteString(fmt.Sprintf("%s [spectator], score: %d, id: %d\n", spectator.Name, spectator.Points(), spectator.ID))
 		}
 	}
 

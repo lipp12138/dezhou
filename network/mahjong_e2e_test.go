@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ratel-online/server/consts"
+	"github.com/ratel-online/server/database"
 	"github.com/ratel-online/server/network"
 )
 
@@ -156,20 +159,18 @@ func playMahjong(t *testing.T, players int, aggressive bool) string {
 		clients = append(clients, dial(t, addr, fmt.Sprintf("bot%d", i+1)))
 	}
 
-	// 建房
+	// 直接建立麻将测试房，以覆盖麻将引擎而无需在大厅开放麻将建房。
 	owner := clients[0]
-	waitFor(t, owner, "1.Join")
-	owner.send("2")
-	waitFor(t, owner, "Please select game type")
-	owner.send("6")
-	created := waitFor(t, owner, "Create room successful")
-	roomID := "1"
-	if idx := strings.LastIndex(created, "id : "); idx >= 0 {
-		roomID = strings.TrimSpace(created[idx+len("id : "):])
+	welcome := waitFor(t, owner, "Welcome to ratel online")
+	_, suffix, ok := strings.Cut(welcome, "#")
+	ownerID, err := strconv.ParseInt(strings.SplitN(suffix, ",", 2)[0], 36, 64)
+	if !ok || err != nil {
+		t.Fatalf("无法从欢迎消息识别房主 ID: %q", welcome)
 	}
+	room := database.CreateRoom(ownerID, consts.GameTypeMahjong)
+	roomID := strconv.FormatInt(room.ID, 10)
 
-	// 其他人加入同一房间
-	for _, c := range clients[1:] {
+	for _, c := range clients {
 		waitFor(t, c, "1.Join")
 		c.send("1")
 		waitFor(t, c, "ID")
