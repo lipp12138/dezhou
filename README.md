@@ -2,29 +2,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/ratel-online/server.svg)](https://pkg.go.dev/github.com/ratel-online/server)
 
 命令行多人德州扑克淘汰赛。
-## 客户端
-- 浏览器在线：[http://ratel.isnico.com/](http://ratel.isnico.com/)
-- 客户端下载：[https://github.com/ratel-online/client/releases](https://github.com/ratel-online/client/releases)
-## 服务器
-- Websocket: 192.252.182.94:9998
-- TCP: 192.252.182.94:9999
 
-## 登录与身份
-连接建立后客户端先发一个 JSON 包完成认证：
-
-```json
-{"id":1,"name":"张三"}
-```
-
-- `name` 会被服务端净化：全角转半角、去掉空白/零宽字符/`#`，最长 12 字。
-- 展示名统一由服务端拼成 `昵称#短ID`（如 `张三#0007`），`#` 后面的编号由服务端分配，
-  客户端无法伪造，所以重名或数字昵称都能区分。
-- 同一 IP 下同名再次进入视为"本人重连"：新连接接管原玩家，沿用原 ID 与昵称后缀，
-  旧连接被断开；等待房间里的座位保持不变。
-
-## 社区
-- QQ Group: [948365095](https://qm.qq.com/q/tRPNbC6NtC)
-- Telegram: [ratel-server](https://t.me/ratel_server)
 ## 德州扑克
 
 牌组保留四种花色的 6、7、8、9、10、J、Q、K、A，共 36 张。每人发两张底牌，桌面发五张公共牌，按现有德州扑克规则取最佳五张牌比牌。
