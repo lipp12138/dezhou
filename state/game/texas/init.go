@@ -32,19 +32,17 @@ func Init(room *database.Room) (game database.RoomGame, err error) {
 	}
 	var bigBlind int
 	if previous, ok := room.Game.(*database.Texas); ok {
-		for offset := 1; offset <= len(previous.Players); offset++ {
-			id := previous.Players[(previous.BB+offset)%len(previous.Players)].ID
-			if index, found := slices.BinarySearch(seatIDs, id); found {
-				bigBlind = index
-				break
-			}
+		index, found := slices.BinarySearch(seatIDs, previous.BBPlayer().ID)
+		if found {
+			index++
 		}
+		bigBlind = index % len(players)
 	}
 	hand := &database.Texas{
 		Room:    room,
 		Players: players,
 		BB:      bigBlind,
-		SB:      (bigBlind + 1) % len(players),
+		SB:      (bigBlind + len(players) - 1) % len(players),
 		Pool:    deck[len(players)*2:],
 		Round:   "start",
 	}

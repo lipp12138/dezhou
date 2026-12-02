@@ -93,7 +93,7 @@ func TestTournamentKeepsChampionAtTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	hand := game.(*database.Texas)
-	<-hand.SBPlayer().State
+	<-hand.NextPlayer(hand.BBPlayer().ID).State
 	watcher := connect("watcher")
 	join(watcher)
 	if watcher.RoomRole() != database.RoleSpectator {

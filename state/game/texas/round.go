@@ -36,15 +36,14 @@ func preFlopRound(game *database.Texas) error {
 	}
 	// The blinds set the opening price. The big blind still gets a turn to act.
 	game.MaxBetPlayer = nil
+	first := game.NextPlayer(game.BBPlayer().ID)
 
 	for _, texasPlayer := range game.Players {
 		player := database.GetPlayer(texasPlayer.ID)
 
 		buf := bytes.Buffer{}
-		buf.WriteString(fmt.Sprintf("Game starting!\n"))
-		if game.SBPlayer().ID != player.ID {
-			buf.WriteString(fmt.Sprintf("Your hand: %s\n", texasPlayer.Hand.TexasString()))
-		}
+		buf.WriteString("Game starting!\n")
+		fmt.Fprintf(&buf, "Your hand: %s\n", texasPlayer.Hand.TexasString())
 		if game.BBPlayer().ID == player.ID {
 			fmt.Fprintf(&buf, "You are big blind, bet %d automatically.\n", game.BBPlayer().Bets)
 		} else {
@@ -54,11 +53,13 @@ func preFlopRound(game *database.Texas) error {
 			fmt.Fprintf(&buf, "You are small blind, bet %d automatically.\n", game.SBPlayer().Bets)
 		} else {
 			fmt.Fprintf(&buf, "Small blind: %s, Bet %d\n", game.SBPlayer().Name, game.SBPlayer().Bets)
-			buf.WriteString(fmt.Sprintf("Pre-flop round, please wait for small blind %s to bet\n", game.Players[game.SB].Name))
+		}
+		if first.ID != player.ID {
+			fmt.Fprintf(&buf, "Pre-flop round, %s acts first.\n", first.Name)
 		}
 		_ = player.WriteString(buf.String())
 	}
-	game.SBPlayer().State <- stateBet
+	first.State <- stateBet
 	return nil
 }
 
@@ -68,7 +69,7 @@ func flopRound(game *database.Texas) error {
 	game.Board = append(game.Board, game.Pool[1:4]...)
 	game.Pool = game.Pool[4:]
 	database.Broadcast(game.Room.ID, fmt.Sprintf("Flop round, board: %s\n", game.Board.TexasString()))
-	game.SBPlayer().State <- stateBet
+	firstPostFlopPlayer(game).State <- stateBet
 	return nil
 }
 
@@ -78,7 +79,7 @@ func turnRound(game *database.Texas) error {
 	game.Board = append(game.Board, game.Pool[1:2]...)
 	game.Pool = game.Pool[2:]
 	database.Broadcast(game.Room.ID, fmt.Sprintf("Turn round, board: %s\n", game.Board.TexasString()))
-	game.SBPlayer().State <- stateBet
+	firstPostFlopPlayer(game).State <- stateBet
 	return nil
 }
 
@@ -88,8 +89,15 @@ func riverRound(game *database.Texas) error {
 	game.Board = append(game.Board, game.Pool[1:2]...)
 	game.Pool = game.Pool[2:]
 	database.Broadcast(game.Room.ID, fmt.Sprintf("River round, board: %s\n", game.Board.TexasString()))
-	game.SBPlayer().State <- stateBet
+	firstPostFlopPlayer(game).State <- stateBet
 	return nil
+}
+
+func firstPostFlopPlayer(game *database.Texas) *database.TexasPlayer {
+	if len(game.Players) == 2 {
+		return game.BBPlayer()
+	}
+	return game.SBPlayer()
 }
 
 func settlementRound(game *database.Texas) error {
